@@ -1158,6 +1158,7 @@ public class RibbonController : ExcelRibbon
     const string confHashCustomPropertyName = "ConfHash";
     const string indexSheetTemplateCellsCustomPropertyName = "SheetImageHash";
     const string outputFilenameConfName = "outputFilename";
+    const string workbookCreationModeCustomPropertyName = "WorkbookCreationMode";
     const string gitLabPullInfoCustomPropertyName = "GitLabPullInfo";
     const string gitLabPullCommitIdCustomPropertyName = "GitLabPullCommitId";
     const string gitLabShareInfoCustomPropertyName = "GitLabShareInfo";
@@ -6806,7 +6807,6 @@ public class RibbonController : ExcelRibbon
         string jsonString = File.ReadAllText(jsonFilePath);
         JsonNode jsonObject = JsonNode.Parse(jsonString);
         var confData = GetPropertiesFromJsonNode(jsonObject, "variables");
-        string desiredAutoOutputFileName = GetOutputWorkbookFileName(confData, jsonFilePath);
 
         if (confData["project"] != projectId)
         {
@@ -6970,8 +6970,9 @@ public class RibbonController : ExcelRibbon
             UpdateWorkbookRenderLogAndOfferAutoOutputFileNameSave(
                 workbook,
                 txtFilePath,
-                workbookInfo.LastRenderLog,
-                desiredAutoOutputFileName);
+                workbookInfo,
+                confData,
+                jsonFilePath);
         }
         finally
         {
@@ -7477,7 +7478,6 @@ public class RibbonController : ExcelRibbon
         string jsonString = File.ReadAllText(jsonFilePath);
         JsonNode jsonObject = JsonNode.Parse(jsonString);
         var confData = GetPropertiesFromJsonNode(jsonObject, "variables");
-        string desiredAutoOutputFileName = GetOutputWorkbookFileName(confData, jsonFilePath);
 
         if (confData["project"] != projectId)
         {
@@ -7838,8 +7838,9 @@ public class RibbonController : ExcelRibbon
         UpdateWorkbookRenderLogAndOfferAutoOutputFileNameSave(
             workbook,
             txtFilePath,
-            workbookInfo.LastRenderLog,
-            desiredAutoOutputFileName);
+            workbookInfo,
+            confData,
+            jsonFilePath);
         }
         finally
         {
@@ -8097,7 +8098,8 @@ public class RibbonController : ExcelRibbon
         string jsonString = File.ReadAllText(jsonFilePath);
         JsonNode jsonObject = JsonNode.Parse(jsonString);
         var confData = GetPropertiesFromJsonNode(jsonObject, "variables");
-        string desiredAutoOutputFileName = GetOutputWorkbookFileName(confData, jsonFilePath);
+        bool isSyncWorkbook = IsSyncWorkbook(originalWorkbook, workbookInfo);
+        string desiredAutoOutputFileName = GetOutputWorkbookFileName(confData, jsonFilePath, isSyncWorkbook);
 
         if (confData["project"] != workbookInfo.ProjectId)
         {
@@ -8139,6 +8141,7 @@ public class RibbonController : ExcelRibbon
                 ? autoOutputFileNameProposal.ProposedPath
                 : originalPath;
 
+            SetWorkbookCreationMode(newWorkbook, isSyncWorkbook);
             SetWorkbookRenderLog(newWorkbook, txtFilePath, renderLogAutoOutputFileName);
 
             string projectId = confData["project"];
@@ -8230,7 +8233,7 @@ public class RibbonController : ExcelRibbon
         string documentsDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         string safeProjectId = string.IsNullOrWhiteSpace(projectId) ? "UnknownProject" : projectId.Trim();
         string safeProjectFolderName = SanitizeFolderName(projectFolderName, safeProjectId);
-        return Path.Combine(documentsDirectory, "SheetRenderer", safeProjectFolderName);
+        return Path.Combine(documentsDirectory, "SheetSync", safeProjectFolderName);
     }
 
     private static bool ConfirmOverwriteForPullNewWorkbook(string outputFilePath)
@@ -8304,21 +8307,39 @@ public class RibbonController : ExcelRibbon
             : NormalizeWorkbookOutputFileName(fileName);
     }
 
-    private static string GetOutputWorkbookFileName(Dictionary<string, string> confData, string jsonFilePath)
+    private static bool IsSyncWorkbook(Excel.Workbook workbook, WorkbookInfo workbookInfo)
+    {
+        string creationMode = workbook.GetCustomProperty(workbookCreationModeCustomPropertyName);
+        return creationMode == null
+            ? IsPullWorkSourceFilePath(workbookInfo.LastRenderLog?.SourceFilePath) ||
+                !string.IsNullOrWhiteSpace(workbookInfo.PullCommitId)
+            : creationMode == "Sync";
+    }
+
+    private static void SetWorkbookCreationMode(Excel.Workbook workbook, bool isSyncWorkbook)
+    {
+        workbook.SetCustomProperty(workbookCreationModeCustomPropertyName, isSyncWorkbook ? "Sync" : "Generation");
+    }
+
+    private static string GetOutputWorkbookFileName(
+        Dictionary<string, string> confData,
+        string jsonFilePath,
+        bool isSyncWorkbook)
     {
         string rawFileName = confData != null && confData.ContainsKey(outputFilenameConfName)
             ? confData[outputFilenameConfName]
             : Path.GetFileNameWithoutExtension(jsonFilePath);
-        return NormalizeWorkbookOutputFileName(rawFileName);
+        string fileName = NormalizeWorkbookOutputFileName(rawFileName);
+        return isSyncWorkbook ? fileName : "Gen_" + fileName;
     }
 
-    private static string GetOutputWorkbookFileNameFromJson(string jsonFilePath)
+    private static string GetSyncWorkbookFileNameFromJson(string jsonFilePath)
     {
         string jsonString = File.ReadAllText(jsonFilePath);
         JsonNode jsonObject = JsonNode.Parse(jsonString);
         var confData = GetPropertiesFromJsonNode(jsonObject, "variables");
 
-        return GetOutputWorkbookFileName(confData, jsonFilePath);
+        return GetOutputWorkbookFileName(confData, jsonFilePath, isSyncWorkbook: true);
     }
 
     private static RenderLog CreateRenderLog(string txtFilePath, string lastAutoOutputFileName)
@@ -8535,21 +8556,22 @@ public class RibbonController : ExcelRibbon
     private static void UpdateWorkbookRenderLogAndOfferAutoOutputFileNameSave(
         Excel.Workbook workbook,
         string txtFilePath,
-        RenderLog previousRenderLog,
-        string desiredAutoOutputFileName)
+        WorkbookInfo workbookInfo,
+        Dictionary<string, string> confData,
+        string jsonFilePath)
     {
-        string normalizedDesiredAutoOutputFileName = NormalizeStoredAutoOutputFileName(desiredAutoOutputFileName);
-        string previousAutoOutputFileName = previousRenderLog == null
-            ? null
-            : NormalizeStoredAutoOutputFileName(previousRenderLog.LastAutoOutputFileName);
+        bool isSyncWorkbook = IsSyncWorkbook(workbook, workbookInfo);
+        SetWorkbookCreationMode(workbook, isSyncWorkbook);
+        string desiredAutoOutputFileName = GetOutputWorkbookFileName(confData, jsonFilePath, isSyncWorkbook);
+        string previousAutoOutputFileName = NormalizeStoredAutoOutputFileName(workbookInfo.LastRenderLog?.LastAutoOutputFileName);
         AutoOutputFileNameProposal proposal = CreateAutoOutputFileNameProposal(
             workbook,
             previousAutoOutputFileName,
-            normalizedDesiredAutoOutputFileName);
+            desiredAutoOutputFileName);
 
         if (proposal == null)
         {
-            SetWorkbookRenderLog(workbook, txtFilePath, normalizedDesiredAutoOutputFileName ?? previousAutoOutputFileName);
+            SetWorkbookRenderLog(workbook, txtFilePath, desiredAutoOutputFileName);
             return;
         }
 
@@ -8559,7 +8581,7 @@ public class RibbonController : ExcelRibbon
             return;
         }
 
-        SetWorkbookRenderLog(workbook, txtFilePath, normalizedDesiredAutoOutputFileName);
+        SetWorkbookRenderLog(workbook, txtFilePath, desiredAutoOutputFileName);
         if (!TrySaveWorkbookAsAutoOutputFileName(workbook, proposal))
         {
             SetWorkbookRenderLog(workbook, txtFilePath, previousAutoOutputFileName);
@@ -8654,12 +8676,19 @@ public class RibbonController : ExcelRibbon
         JsonNode jsonObject = JsonNode.Parse(jsonString);
         var confData = GetPropertiesFromJsonNode(jsonObject, "variables");
         JsonArray sheetNodes = jsonObject["children"].AsArray();
-        string newFileName = GetOutputWorkbookFileNameFromJson(jsonFilePath);
+        bool isSyncWorkbook = pullInfo != null;
+        string autoOutputFileName = GetOutputWorkbookFileName(confData, jsonFilePath, isSyncWorkbook);
 
         if (sheetNodes.Count == 1 && !ConfirmCreateSingleSheetWorkbook())
         {
             return false;
         }
+
+        string jsonFileDirectory = Path.GetDirectoryName(jsonFilePath);
+        string newFilePath = string.IsNullOrWhiteSpace(newFilePathOverride)
+            ? Path.Combine(jsonFileDirectory, autoOutputFileName)
+            : GetNormalizedWorkbookOutputPath(newFilePathOverride);
+        string newFileName = Path.GetFileName(newFilePath);
 
         if (IsSameNameWorkbookOpen(newFileName))
         {
@@ -8667,11 +8696,6 @@ public class RibbonController : ExcelRibbon
             MessageBox.Show($"'{fileNameWithoutExtension}'と同じ名前のファイルが既に開かれています。\nファイルを閉じてから再度実行してください。");
             return false;
         }
-
-        string jsonFileDirectory = Path.GetDirectoryName(jsonFilePath);
-        string newFilePath = string.IsNullOrWhiteSpace(newFilePathOverride)
-            ? Path.Combine(jsonFileDirectory, newFileName)
-            : GetNormalizedWorkbookOutputPath(newFilePathOverride);
 
         if (File.Exists(newFilePath))
         {
@@ -8732,7 +8756,8 @@ public class RibbonController : ExcelRibbon
             ShowMissingImageFilesDialog(missingImagePaths);
         }
 
-        SetWorkbookRenderLog(workbook, txtFilePath, newFileName);
+        SetWorkbookCreationMode(workbook, isSyncWorkbook);
+        SetWorkbookRenderLog(workbook, txtFilePath, autoOutputFileName);
 
         //var lastRenderLog = workbook.GetCustomProperty<RenderLog>("RenderLog");
 
@@ -11102,7 +11127,7 @@ public class RibbonController : ExcelRibbon
 
                 string projectFolderName = await TryGetProjectFolderNameAsync(input.BaseUrl, input.ProjectId, currentPullSession.Token);
                 string outputDirectory = GetPullWorkbookOutputDirectory(input.ProjectId, projectFolderName);
-                string outputFileName = GetOutputWorkbookFileNameFromJson(pullResult.JsonFilePath);
+                string outputFileName = GetSyncWorkbookFileNameFromJson(pullResult.JsonFilePath);
                 string outputFilePath = Path.Combine(outputDirectory, outputFileName);
 
                 var pullInfo = new GitLabLastInput
@@ -11217,7 +11242,7 @@ public class RibbonController : ExcelRibbon
 
             string projectFolderName = await TryGetProjectFolderNameAsync(input.BaseUrl, input.ProjectId, currentPullSession.Token);
             string outputDirectory = GetPullWorkbookOutputDirectory(input.ProjectId, projectFolderName);
-            string outputFileName = GetOutputWorkbookFileNameFromJson(pullResult.JsonFilePath);
+            string outputFileName = GetSyncWorkbookFileNameFromJson(pullResult.JsonFilePath);
             string outputFilePath = Path.Combine(outputDirectory, outputFileName);
 
             var pullInfo = new GitLabLastInput
