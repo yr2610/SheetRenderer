@@ -10230,7 +10230,14 @@ public class RibbonController : ExcelRibbon
         TimeAssigner.Assign(jsonPath);
     }
 
-    bool RunParsePipeline(string txtFilePath, bool runPostProcess)
+    private sealed class MissingSourceIdException : Exception
+    {
+        public MissingSourceIdException(string message) : base(message)
+        {
+        }
+    }
+
+    bool RunParsePipeline(string txtFilePath, bool runPostProcess, bool requireSourceIds = false)
     {
         Stopwatch stopwatch = Stopwatch.StartNew();
         FileLogger.Info("Parse started.");
@@ -10241,7 +10248,11 @@ public class RibbonController : ExcelRibbon
             currentGitLabBaseFileRelativePath = ResolveInitialGitLabBaseFileRelativePath(txtFilePath);
             JsHost.SetFilePathResolveHook((requestedPath, baseFilePath) => ResolveAndEnsureLocalFilePathForJs(requestedPath, baseFilePath));
             JsHost.SetFileReadTraceHook(message => AddFileReadTrace(message));
-            var result = JsHost.Call("parse", txtFilePath);
+            var result = JsHost.Call(requireSourceIds ? "parseForSync" : "parse", txtFilePath);
+            if (requireSourceIds && result is string missingIdMessage)
+            {
+                throw new MissingSourceIdException(missingIdMessage);
+            }
             if (IsQuitResult(result))
             {
                 return false;
@@ -10724,7 +10735,6 @@ public class RibbonController : ExcelRibbon
             return false;
         }
 
-        SavePullSourceSettings(updated, workbook);
         input = updated;
         return true;
     }
@@ -10762,7 +10772,6 @@ public class RibbonController : ExcelRibbon
             return false;
         }
 
-        SaveShareSettings(updated, workbook);
         shareInfo = updated;
         return true;
     }
@@ -10885,6 +10894,8 @@ public class RibbonController : ExcelRibbon
             ClearPullSessionState();
 
             GitLabLastInput input;
+            bool shouldPersistPullSettings = false;
+            bool shouldPersistShareSettings = false;
             bool isPullUpdate = activeWorkbook != null;
 
             if (isPullUpdate)
@@ -10906,11 +10917,11 @@ public class RibbonController : ExcelRibbon
                     return;
                 }
 
-                bool shouldPersistPullSettings =
+                shouldPersistPullSettings =
                     workbookInfo.PullInfo == null ||
                     workbookInfo.PullInfo.PullEnabled != input.PullEnabled ||
                     (!HasPullSourceSettings(workbookInfo.PullInfo) && (HasPullSourceSettings(input) || !IsPullSourceEnabled(input)));
-                bool shouldPersistShareSettings =
+                shouldPersistShareSettings =
                     shareInfo != null && !HasShareSettings(workbookInfo.ShareInfo);
 
                 bool hasPullUpdate = false;
@@ -10980,23 +10991,23 @@ public class RibbonController : ExcelRibbon
                     }
                 }
 
-                if (!ConfirmSaveBeforeLatestFetch(activeWorkbook))
-                {
-                    return;
-                }
-
-                if (shouldPersistPullSettings)
-                {
-                    SavePullSourceSettings(input, activeWorkbook);
-                }
-
-                if (shouldPersistShareSettings)
-                {
-                    SaveShareSettings(shareInfo, activeWorkbook);
-                }
-
                 if (!hasPullUpdate)
                 {
+                    if (!ConfirmSaveBeforeLatestFetch(activeWorkbook))
+                    {
+                        return;
+                    }
+
+                    if (shouldPersistPullSettings)
+                    {
+                        SavePullSourceSettings(input, activeWorkbook);
+                    }
+
+                    if (shouldPersistShareSettings)
+                    {
+                        SaveShareSettings(shareInfo, activeWorkbook);
+                    }
+
                     InitializeLoggerForSharedReceive(activeWorkbook);
                     progressForm.Show();
                     if (pullEnabled)
@@ -11042,6 +11053,21 @@ public class RibbonController : ExcelRibbon
             {
                 progressForm.ShowContinueButton("Excel 更新開始", "ダウンロード完了");
                 await progressForm.WaitForContinueAsync();
+                if (!ConfirmSaveBeforeLatestFetch(activeWorkbook))
+                {
+                    return;
+                }
+
+                if (shouldPersistPullSettings)
+                {
+                    SavePullSourceSettings(input, activeWorkbook);
+                }
+
+                if (shouldPersistShareSettings)
+                {
+                    SaveShareSettings(shareInfo, activeWorkbook);
+                }
+
                 Dictionary<string, SharedSheetDocument> localDocumentsBeforeRender =
                     shareInfo == null
                         ? null
@@ -11115,7 +11141,7 @@ public class RibbonController : ExcelRibbon
             ShowUserFacingError(
                 "最新版取得に失敗しました",
                 ex,
-                "GitLab 設定、アクセストークン、ネットワーク状態を確認してください。");
+                ex is MissingSourceIdException ? null : "GitLab 設定、アクセストークン、ネットワーク状態を確認してください。");
         }
         finally
         {
@@ -11228,7 +11254,7 @@ public class RibbonController : ExcelRibbon
             ShowUserFacingError(
                 "最新版取得に失敗しました",
                 ex,
-                "GitLab 設定、アクセストークン、ネットワーク状態を確認してください。");
+                ex is MissingSourceIdException ? null : "GitLab 設定、アクセストークン、ネットワーク状態を確認してください。");
         }
         finally
         {
@@ -11777,7 +11803,7 @@ public class RibbonController : ExcelRibbon
 
         string entryLocalPath = BuildLocalPathInWorkRoot(workRoot, normalizedEntryPath);
         progressReporter?.Invoke("parse を実行しています");
-        bool parseSucceeded = RunParsePipeline(entryLocalPath, true);
+        bool parseSucceeded = RunParsePipeline(entryLocalPath, true, requireSourceIds: true);
         if (!parseSucceeded)
         {
             throw new InvalidOperationException("最新版取得の parse または後処理に失敗しました。");

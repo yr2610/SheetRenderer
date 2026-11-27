@@ -229,7 +229,29 @@ let rootFilePath;
 
 let $abspath;
 
-function parse(filePath_) {
+class MissingSourceIdError extends Error {
+    constructor(target, lineObj) {
+        var absolutePath = directoryLocalPathToAbsolutePath(lineObj.filePath, lineObj.projectDirectory, sourceDirectoryName);
+        var sourcePath = CL.getRelativePath(FileSystem.GetParentFolderName(rootFilePath), absolutePath);
+        super(target + "に ID が付与されていません。" +
+            makeLineinfoString(sourcePath, lineObj.lineNum) +
+            "\n\n取得元のソースをローカルでパースして ID を付与し、変更を GitLab に反映してから再実行してください。");
+    }
+}
+
+function parseForSync(filePath) {
+    try {
+        parse(filePath, true);
+    }
+    catch (error) {
+        if (error instanceof MissingSourceIdError) {
+            return error.message;
+        }
+        throw error;
+    }
+}
+
+function parse(filePath_, requireSourceIds) {
     CL.resetFileReadChain();
     filePath = filePath_;
 
@@ -603,7 +625,7 @@ $abspath = function (path) {
 var allFilePaths = [];
 
 rootFilePath = filePath;
-var srcLines = preProcess(filePath, conf.$rootDirectory, globalScope);
+var srcLines = preProcess(filePath, conf.$rootDirectory, globalScope, requireSourceIds);
 srcLines = new ArrayReader(srcLines);
 
 var stack = new Stack();
@@ -1843,6 +1865,9 @@ _.forEach(noIdNodes, function(infos) {
 
     _.forEach(infos, function(info) {
         var node = info.node;
+        if (requireSourceIds) {
+            throw new MissingSourceIdError(node.kind === kindH ? "シート見出し" : "項目", info.lineObj);
+        }
         var uidList = FindUidList(node.parent);
         var locationKey = buildLocationKey(info.lineObj);
         var uid = uidByLocation[locationKey];

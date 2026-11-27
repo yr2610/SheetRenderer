@@ -165,7 +165,7 @@ function parseMultilineComment(srcLines) {
 // コメント削除が適用済みのを渡す
 // objs: 定義済みマクロ変数
 // TODO: 最後の3個の引数（include の parse で使うやつ）を整理する
-function preProcessConditionalCompile(lines, defines, currentProjectDirectoryFromRoot, filePathAbs, templateVariables, includeScope, includeInstancePath, parameterBaseScope) {
+function preProcessConditionalCompile(lines, defines, currentProjectDirectoryFromRoot, filePathAbs, templateVariables, includeScope, includeInstancePath, parameterBaseScope, requireSourceIds) {
     var srcLines = new ArrayReader(lines);
     var dstLines = [];
     var objs = defines;
@@ -442,6 +442,10 @@ function preProcessConditionalCompile(lines, defines, currentProjectDirectoryFro
         var includeOptionText = includeMatch[4];
         var includeOptionString = includeMatch[5];
 
+        if (requireSourceIds && !includeInstanceId && includeOptionText !== undefined) {
+            throw new MissingSourceIdError("引数付き include", lineObj);
+        }
+
         try {
             var includeFileInfo = parseIncludeFilePath(includeFileString, currentProjectDirectoryFromRoot, filePathAbs, templateVariables);
         }
@@ -517,7 +521,8 @@ function preProcessConditionalCompile(lines, defines, currentProjectDirectoryFro
             localTemplateVariables,
             localIncludeScope,
             localIncludeInstancePath,
-            parameterBaseScope
+            parameterBaseScope,
+            requireSourceIds
         );
     }
 
@@ -1081,7 +1086,7 @@ function createMissingIncludeFilesFromEntry(entryFilePath) {
 }
 
 // filePaths: 含まれるすべてのファイルのパス
-function preProcess_Recurse(filePath, currentProjectDirectoryFromRoot, defines, templateVariables, includeScope, includeInstancePath, parameterBaseScope) {
+function preProcess_Recurse(filePath, currentProjectDirectoryFromRoot, defines, templateVariables, includeScope, includeInstancePath, parameterBaseScope, requireSourceIds) {
     // 上書きする（階層が深い方を優先）
     templateVariables = _.assign({}, templateVariables, { $currentProjectDirectory: currentProjectDirectoryFromRoot });
     includeScope = includeScope || {};
@@ -1130,7 +1135,8 @@ function preProcess_Recurse(filePath, currentProjectDirectoryFromRoot, defines, 
             templateVariables,
             includeScope,
             includeInstancePath,
-            parameterBaseScope
+            parameterBaseScope,
+            requireSourceIds
         );
 
         return lines;
@@ -1140,7 +1146,7 @@ function preProcess_Recurse(filePath, currentProjectDirectoryFromRoot, defines, 
 // preprocess
 // include とかコメント削除とか
 // 入れ子の include にも対応
-function preProcess(filePathAbs, rootDirectory, parameterBaseScope) {
+function preProcess(filePathAbs, rootDirectory, parameterBaseScope, requireSourceIds) {
     var defines = {};
     resetParameterizedIncludeState();
 
@@ -1153,7 +1159,7 @@ function preProcess(filePathAbs, rootDirectory, parameterBaseScope) {
     var templateVariables = { };
 
     try {
-        return preProcess_Recurse(filePath, projectPathFromRoot, defines, templateVariables, {}, [], parameterBaseScope || {});
+        return preProcess_Recurse(filePath, projectPathFromRoot, defines, templateVariables, {}, [], parameterBaseScope || {}, requireSourceIds);
     }
     catch (e) {
         if (_.isUndefined(e.lineObj) || _.isUndefined(e.errorMessage)){
