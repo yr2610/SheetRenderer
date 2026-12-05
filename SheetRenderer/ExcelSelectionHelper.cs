@@ -6,7 +6,7 @@ using Excel = Microsoft.Office.Interop.Excel;
 
 internal static class ExcelSelectionHelper
 {
-    public static void QueueSelectCell(string sheetName, string cellAddress, string dialogTitle)
+    public static void QueueSelectCell(string sheetName, string cellAddress, string dialogTitle, string workbookPath = null)
     {
         if (string.IsNullOrWhiteSpace(sheetName) || string.IsNullOrWhiteSpace(cellAddress))
         {
@@ -20,7 +20,32 @@ internal static class ExcelSelectionHelper
             try
             {
                 var excelApp = (Excel.Application)ExcelDnaUtil.Application;
-                sheet = excelApp.Sheets[sheetName] as Excel.Worksheet;
+                if (workbookPath == null)
+                {
+                    sheet = excelApp.Sheets[sheetName] as Excel.Worksheet;
+                }
+                else
+                {
+                    if (!excelApp.Interactive)
+                    {
+                        return;
+                    }
+
+                    foreach (Excel.Workbook workbook in excelApp.Workbooks)
+                    {
+                        if (string.Equals(workbook.FullName, workbookPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            sheet = workbook.Sheets[sheetName] as Excel.Worksheet;
+                            workbook.Activate();
+                            break;
+                        }
+                    }
+
+                    if (sheet == null)
+                    {
+                        throw new InvalidOperationException("対象のブックが開いていません。");
+                    }
+                }
                 range = sheet.Range[cellAddress];
                 sheet.Activate();
                 SelectRangeWithComfortableScroll(excelApp, range);

@@ -1366,7 +1366,7 @@ public class RibbonController : ExcelRibbon
         }
 
         MessageBox.Show(
-            owner,
+            owner ?? GetExcelOwnerWindow(),
             message,
             title,
             MessageBoxButtons.OK,
@@ -2898,6 +2898,24 @@ public class RibbonController : ExcelRibbon
         try { excelApp.ScreenUpdating = true; } catch { }
         try { excelApp.DisplayAlerts = true; } catch { }
         try { excelApp.AutomationSecurity = Office.MsoAutomationSecurity.msoAutomationSecurityByUI; } catch { }
+    }
+
+    private sealed class ExcelInteractionLock : IDisposable
+    {
+        private readonly Excel.Application application;
+        private readonly bool wasInteractive;
+
+        public ExcelInteractionLock(Excel.Application application)
+        {
+            this.application = application;
+            wasInteractive = application.Interactive;
+            application.Interactive = false;
+        }
+
+        public void Dispose()
+        {
+            application.Interactive = wasInteractive;
+        }
     }
 
     private static void ReleaseExcelComObject(object comObject)
@@ -6960,19 +6978,18 @@ public class RibbonController : ExcelRibbon
             excelApp.SetActiveSheetZoom(activeSheetZoom);   // scroll より後に zoom をセットすると微妙にずれるっぽい
             excelApp.SetScrollPosition(scrollPosition);
 
-            if (missingImagePathsInSheet.Any())
-            {
-                SynchronizationContext.Current.Post(_ => {
-                    ShowMissingImageFilesDialog(missingImagePathsInSheet);
-                }, null);
-            }
-
             UpdateWorkbookRenderLogAndOfferAutoOutputFileNameSave(
                 workbook,
                 txtFilePath,
                 workbookInfo,
                 confData,
                 jsonFilePath);
+
+            if (missingImagePathsInSheet.Any())
+            {
+                string workbookPath = workbook.FullName;
+                SynchronizationContext.Current.Post(_ => ShowMissingImageFilesDialog(missingImagePathsInSheet, workbookPath), null);
+            }
         }
         finally
         {
@@ -7042,18 +7059,27 @@ public class RibbonController : ExcelRibbon
                 return;
             }
 
-            excelApp.ScreenUpdating = false;
-            excelApp.Calculation = Excel.XlCalculation.xlCalculationManual;
-            excelApp.EnableEvents = false;
-            MacroControl.DisableMacros(excelApp);
+            using (new ExcelInteractionLock(excelApp))
+            {
+                try
+                {
+                    excelApp.ScreenUpdating = false;
+                    excelApp.Calculation = Excel.XlCalculation.xlCalculationManual;
+                    excelApp.EnableEvents = false;
+                    MacroControl.DisableMacros(excelApp);
 
-            await ForceUpdateSheet(sheet, txtFilePath);
+                    await ForceUpdateSheet(sheet, txtFilePath);
+                }
+                finally
+                {
+                    RestoreExcelAppAfterRender(excelApp);
+                    MacroControl.EnableMacros(excelApp);
+                }
+            }
         }
         finally
         {
             excelApp.StatusBar = false;
-            RestoreExcelAppAfterRender(excelApp);
-            MacroControl.EnableMacros(excelApp);
             EndRenderCommand();
         }
 
@@ -7421,7 +7447,8 @@ public class RibbonController : ExcelRibbon
         Excel.Workbook workbook,
         string txtFilePathOverride = null,
         string jsonFilePathOverride = null,
-        bool skipSaveConfirmation = false)
+        bool skipSaveConfirmation = false,
+        List<(string filePath, string sheetName, string address)> deferredMissingImages = null)
     {
         Excel.Application excelApp = (Excel.Application)ExcelDnaUtil.Application;
 
@@ -7553,18 +7580,19 @@ public class RibbonController : ExcelRibbon
             }
         }
 
+        Excel.Worksheet templateSheet = null;
+        Excel.XlSheetVisibility templateSheetVisible = Excel.XlSheetVisibility.xlSheetVisible;
+        bool templateSheetVisibilityChanged = false;
+
+        using (new ExcelInteractionLock(excelApp))
+        try
+        {
         excelApp.DisplayAlerts = false;
         excelApp.ScreenUpdating = false;
         excelApp.Calculation = Excel.XlCalculation.xlCalculationManual;
         excelApp.EnableEvents = false;
         excelApp.AutomationSecurity = Office.MsoAutomationSecurity.msoAutomationSecurityForceDisable;
 
-        Excel.Worksheet templateSheet = null;
-        Excel.XlSheetVisibility templateSheetVisible = Excel.XlSheetVisibility.xlSheetVisible;
-        bool templateSheetVisibilityChanged = false;
-
-        try
-        {
         // 作ったシートも元のシートと同じ状態にする
         var activeCellPosition = excelApp.GetActiveCellPosition();
         var scrollPosition = excelApp.GetScrollPosition();
@@ -7669,7 +7697,7 @@ public class RibbonController : ExcelRibbon
 
         // +1 は index シート
         progressBarForm = new ProgressBarForm(sheetNodes.Count + 1);
-        progressBarForm.Show();
+        ShowOwnedModeless(progressBarForm);
 
         // シートの JsonNode の hash をカスタムプロパティに保存
         Dictionary<string, Task<string>> newSheetHashTasks = new Dictionary<string, Task<string>>();
@@ -7828,19 +7856,22 @@ public class RibbonController : ExcelRibbon
         excelApp.ActiveWindow.Zoom = originalZoom; // 元に戻す
         excelApp.SetScrollPosition(scrollPosition);
 
-        if (missingImagePaths.Any())
-        {
-            context.Post(_ => {
-                ShowMissingImageFilesDialog(missingImagePaths);
-            }, null);
-        }
-
         UpdateWorkbookRenderLogAndOfferAutoOutputFileNameSave(
             workbook,
             txtFilePath,
             workbookInfo,
             confData,
             jsonFilePath);
+
+        if (deferredMissingImages != null)
+        {
+            deferredMissingImages.AddRange(missingImagePaths);
+        }
+        else if (missingImagePaths.Any())
+        {
+            string workbookPath = workbook.FullName;
+            context.Post(_ => ShowMissingImageFilesDialog(missingImagePaths, workbookPath), null);
+        }
         }
         finally
         {
@@ -7917,7 +7948,7 @@ public class RibbonController : ExcelRibbon
 
         // +1 は index シート
         progressBarForm = new ProgressBarForm(sheetNodes.Count + 1);
-        progressBarForm.Show();
+        ShowOwnedModeless(progressBarForm);
 
         foreach (JsonNode sheetNode in sheetNodes)
         {
@@ -8119,12 +8150,15 @@ public class RibbonController : ExcelRibbon
 
         string templateFilePath = GetAbsolutePathFromExecutingDirectory(templateFileName);
         Excel.Workbook newWorkbook = null;
+        List<(string filePath, string sheetName, string address)> missingImagePaths = null;
+        string reopenedWorkbookPath = null;
 
+        using (new ExcelInteractionLock(excelApp))
         try
         {
             newWorkbook = CreateCopiedWorkbook(excelApp, templateFilePath, tempPath);
 
-            var missingImagePaths = await RenderWorkbook(newWorkbook, jsonObject, confData, jsonFilePath, sheetValuesById);
+            missingImagePaths = await RenderWorkbook(newWorkbook, jsonObject, confData, jsonFilePath, sheetValuesById);
 
             string previousAutoOutputFileName = NormalizeStoredAutoOutputFileName(workbookInfo.LastRenderLog?.LastAutoOutputFileName);
             AutoOutputFileNameProposal autoOutputFileNameProposal = CreateAutoOutputFileNameProposal(
@@ -8169,11 +8203,7 @@ public class RibbonController : ExcelRibbon
 
             Excel.Workbook reopenedWorkbook = excelApp.Workbooks.Open(finalPath);
             reopenedWorkbook.Activate();
-
-            if (missingImagePaths.Any())
-            {
-                ShowMissingImageFilesDialog(missingImagePaths);
-            }
+            reopenedWorkbookPath = reopenedWorkbook.FullName;
         }
         catch (Exception ex)
         {
@@ -8203,6 +8233,11 @@ public class RibbonController : ExcelRibbon
                 {
                 }
             }
+        }
+
+        if (reopenedWorkbookPath != null)
+        {
+            ShowMissingImageFilesDialog(missingImagePaths, reopenedWorkbookPath);
         }
     }
 
@@ -8669,7 +8704,8 @@ public class RibbonController : ExcelRibbon
         bool confirmOverwriteIfExists = false,
         GitLabLastInput pullInfo = null,
         string pullCommitId = null,
-        GitLabShareInfo shareInfo = null)
+        GitLabShareInfo shareInfo = null,
+        List<(string filePath, string sheetName, string address)> deferredMissingImages = null)
     {
         // jsonFilePath を読み、confData 等を取得してテンプレから生成
         string jsonString = File.ReadAllText(jsonFilePath);
@@ -8729,44 +8765,45 @@ public class RibbonController : ExcelRibbon
 
         string templateFilePath = GetAbsolutePathFromExecutingDirectory(templateFileName);
 
-        Excel.Workbook workbook = CreateCopiedWorkbook(excelApp, templateFilePath, newFilePath);
-
-        string indexSheetName = workbook.GetCustomProperty(indexSheetNameCustomPropertyName);
-        string templateSheetName = workbook.GetCustomProperty(templateSheetNameCustomPropertyName);
-        //Debug.Assert(false, "assert test");
-        if (indexSheetName == null)
+        List<(string filePath, string sheetName, string address)> missingImagePaths;
+        string workbookPath;
+        using (new ExcelInteractionLock(excelApp))
         {
-            // ブックを保存せずに閉じる
-            workbook.Close(false);
-            MessageBox.Show($"{templateFileName} のカスタムプロパティに {indexSheetNameCustomPropertyName} が設定されていません。");
-            return false;
+            Excel.Workbook workbook = CreateCopiedWorkbook(excelApp, templateFilePath, newFilePath);
+
+            string indexSheetName = workbook.GetCustomProperty(indexSheetNameCustomPropertyName);
+            string templateSheetName = workbook.GetCustomProperty(templateSheetNameCustomPropertyName);
+            if (indexSheetName == null)
+            {
+                workbook.Close(false);
+                MessageBox.Show($"{templateFileName} のカスタムプロパティに {indexSheetNameCustomPropertyName} が設定されていません。");
+                return false;
+            }
+            if (templateSheetName == null)
+            {
+                workbook.Close(false);
+                MessageBox.Show($"{templateFileName} のカスタムプロパティに {templateSheetNameCustomPropertyName} が設定されていません。");
+                return false;
+            }
+
+            missingImagePaths = await RenderWorkbook(workbook, jsonObject, confData, jsonFilePath, null);
+            SetWorkbookCreationMode(workbook, isSyncWorkbook);
+            SetWorkbookRenderLog(workbook, txtFilePath, autoOutputFileName);
+            workbook.SetCustomProperty(ssProjectIdCustomPropertyName, confData["project"]);
+            SavePullStateToWorkbook(workbook, pullInfo, pullCommitId, shareInfo);
+
+            workbook.Save();
+            workbookPath = workbook.FullName;
         }
-        if (templateSheetName == null)
+
+        if (deferredMissingImages != null)
         {
-            // ブックを保存せずに閉じる
-            workbook.Close(false);
-            MessageBox.Show($"{templateFileName} のカスタムプロパティに {templateSheetNameCustomPropertyName} が設定されていません。");
-            return false;
+            deferredMissingImages.AddRange(missingImagePaths);
         }
-
-        var missingImagePaths = await RenderWorkbook(workbook, jsonObject, confData, jsonFilePath, null);
-
-        if (missingImagePaths.Any())
+        else
         {
-            ShowMissingImageFilesDialog(missingImagePaths);
+            ShowMissingImageFilesDialog(missingImagePaths, workbookPath);
         }
-
-        SetWorkbookCreationMode(workbook, isSyncWorkbook);
-        SetWorkbookRenderLog(workbook, txtFilePath, autoOutputFileName);
-
-        //var lastRenderLog = workbook.GetCustomProperty<RenderLog>("RenderLog");
-
-        string projectId = confData["project"];
-        workbook.SetCustomProperty(ssProjectIdCustomPropertyName, projectId);
-
-        SavePullStateToWorkbook(workbook, pullInfo, pullCommitId, shareInfo);
-
-        workbook.Save();
         return true;
     }
 
@@ -9216,7 +9253,9 @@ public class RibbonController : ExcelRibbon
         }
     }
 
-    static void ShowMissingImageFilesDialog(IEnumerable<(string filePath, string sheetName, string address)> missingFiles)
+    static void ShowMissingImageFilesDialog(
+        IEnumerable<(string filePath, string sheetName, string address)> missingFiles,
+        string workbookPath)
     {
         var missingFileItems = (missingFiles ?? Enumerable.Empty<(string filePath, string sheetName, string address)>())
             .Where(item => !string.IsNullOrWhiteSpace(item.filePath))
@@ -9289,7 +9328,8 @@ public class RibbonController : ExcelRibbon
             ExcelSelectionHelper.QueueSelectCell(
                 targetSheetName,
                 targetAddress,
-                "Missing Image Files");
+                "Missing Image Files",
+                workbookPath);
         }
 
         listView.DoubleClick += (sender, e) =>
@@ -9353,14 +9393,19 @@ public class RibbonController : ExcelRibbon
         form.Controls.Add(label);
 
         openMissingImageFileDialogs.Add(form);
+        ShowOwnedModeless(form);
+    }
+
+    private static void ShowOwnedModeless(Form form)
+    {
         var owner = GetExcelOwnerWindow();
         if (owner == null)
         {
-            form.ShowDialog();
+            form.Show();
         }
         else
         {
-            form.ShowDialog(owner);
+            form.Show(owner);
         }
     }
 
@@ -10907,6 +10952,8 @@ public class RibbonController : ExcelRibbon
         PullProgressForm progressForm = null;
         GitLabShareInfo shareInfo = null;
         bool pullCompleted = false;
+        var missingImages = new List<(string filePath, string sheetName, string address)>();
+        string renderedWorkbookPath = null;
 
         if (SynchronizationContext.Current == null)
         {
@@ -11038,7 +11085,7 @@ public class RibbonController : ExcelRibbon
                     }
 
                     InitializeLoggerForSharedReceive(activeWorkbook);
-                    progressForm.Show();
+                    ShowOwnedModeless(progressForm);
                     if (pullEnabled)
                     {
                         progressForm.AppendLine("取得元は最新版です");
@@ -11049,15 +11096,13 @@ public class RibbonController : ExcelRibbon
                     }
                     progressForm.AppendLine("共有値を確認します");
                     SharedReceiveResult sharedReceiveResult = await ReceiveSharedSheetsAsync(activeWorkbook, shareInfo, progressForm.AppendLine);
-                    progressForm.ShowContinueButton(
-                        "閉じる",
-                        sharedReceiveResult.WasCanceled
-                            ? "共有値の反映をキャンセルしました"
-                            : "共有値確認が完了しました");
-                    await progressForm.WaitForContinueAsync();
                     progressForm.CloseForm();
                     progressForm = null;
                     ShowSharedReceiveConflictDialogIfNeeded(sharedReceiveResult);
+                    MessageBox.Show(
+                        GetExcelOwnerWindow(),
+                        sharedReceiveResult.WasCanceled ? "共有値の反映をキャンセルしました" : "共有値確認が完了しました",
+                        "最新版取得", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
             }
@@ -11069,7 +11114,7 @@ public class RibbonController : ExcelRibbon
                 }
             }
 
-            progressForm.Show();
+            ShowOwnedModeless(progressForm);
             progressForm.AppendLine("最新版の取得を開始します");
 
             PullExecutionResult pullResult = await ExecutePullAsync(input, progressForm.AppendLine);
@@ -11105,12 +11150,15 @@ public class RibbonController : ExcelRibbon
                     activeWorkbook,
                     pullResult.EntryLocalPath,
                     pullResult.JsonFilePath,
-                    skipSaveConfirmation: true);
+                    skipSaveConfirmation: true,
+                    deferredMissingImages: missingImages);
                 if (!workbookUpdated)
                 {
                     progressForm.AppendLine("Excel 更新を中止したため、共有値の取得をスキップしました");
                     return;
                 }
+
+                renderedWorkbookPath = activeWorkbook.FullName;
 
                 if (shareInfo != null)
                 {
@@ -11149,12 +11197,14 @@ public class RibbonController : ExcelRibbon
                     confirmOverwriteIfExists: true,
                     pullInfo: pullInfo,
                     pullCommitId: pullResult.RefCommitId,
-                    shareInfo: shareInfo);
+                    shareInfo: shareInfo,
+                    deferredMissingImages: missingImages);
                 if (!workbookCreated)
                 {
                     return;
                 }
 
+                renderedWorkbookPath = GetNormalizedWorkbookOutputPath(outputFilePath);
                 await ReceiveSharedSheetsAfterNewWorkbookCreatedAsync(shareInfo, progressForm);
             }
 
@@ -11198,10 +11248,12 @@ public class RibbonController : ExcelRibbon
         if (pullCompleted)
         {
             MessageBox.Show(
+                GetExcelOwnerWindow(),
                 "最新版取得が完了しました。",
                 "最新版取得",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
+            ShowMissingImageFilesDialog(missingImages, renderedWorkbookPath);
         }
     }
 
@@ -11219,6 +11271,8 @@ public class RibbonController : ExcelRibbon
 
         PullProgressForm progressForm = null;
         bool pullCompleted = false;
+        var missingImages = new List<(string filePath, string sheetName, string address)>();
+        string renderedWorkbookPath = null;
         try
         {
             progressForm = new PullProgressForm();
@@ -11232,7 +11286,7 @@ public class RibbonController : ExcelRibbon
                 return;
             }
 
-            progressForm.Show();
+            ShowOwnedModeless(progressForm);
             progressForm.AppendLine("最新版の取得を開始します");
 
             PullExecutionResult pullResult = await ExecutePullAsync(input, progressForm.AppendLine);
@@ -11264,12 +11318,14 @@ public class RibbonController : ExcelRibbon
                 confirmOverwriteIfExists: true,
                 pullInfo: pullInfo,
                 pullCommitId: pullResult.RefCommitId,
-                shareInfo: shareInfo);
+                shareInfo: shareInfo,
+                deferredMissingImages: missingImages);
             if (!workbookCreated)
             {
                 return;
             }
 
+            renderedWorkbookPath = GetNormalizedWorkbookOutputPath(outputFilePath);
             await ReceiveSharedSheetsAfterNewWorkbookCreatedAsync(shareInfo, progressForm);
 
             string manifestPath = WritePullManifest(currentPullSession);
@@ -11311,10 +11367,12 @@ public class RibbonController : ExcelRibbon
         if (pullCompleted)
         {
             MessageBox.Show(
+                GetExcelOwnerWindow(),
                 "最新版取得が完了しました。",
                 "最新版取得",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
+            ShowMissingImageFilesDialog(missingImages, renderedWorkbookPath);
         }
     }
 
@@ -11607,7 +11665,7 @@ public class RibbonController : ExcelRibbon
 
             InitializeLoggerForWorkbookSession(workbook, "shared-commit");
             progressForm = new PullProgressForm(dialogTitle, "共有前の状態を確認しています...");
-            progressForm.Show();
+            ShowOwnedModeless(progressForm);
             progressForm.Refresh();
             Action<string> shareProgressReporter = message =>
             {
@@ -11707,7 +11765,7 @@ public class RibbonController : ExcelRibbon
                 return;
             }
 
-            progressForm.Show();
+            ShowOwnedModeless(progressForm);
             progressForm.Refresh();
 
             shareProgressReporter("変更共有を開始します");
@@ -11722,10 +11780,10 @@ public class RibbonController : ExcelRibbon
 
             workbook.Save();
             shareProgressReporter("共有が完了しました");
-            progressForm.ShowContinueButton("閉じる", "共有が完了しました");
-            await progressForm.WaitForContinueAsync();
             progressForm.CloseForm();
             progressForm = null;
+            MessageBox.Show(GetExcelOwnerWindow(), "共有が完了しました。", dialogTitle,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         catch (SharedManifestCommitConflictException ex)
