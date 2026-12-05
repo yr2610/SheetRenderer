@@ -19,6 +19,8 @@ MACHINE\UserC
 - Lines starting with `#` are ignored.
 - `expireDate` is optional.
 - Date format must be `yyyy-MM-dd`.
+- Account names longer than 20 characters are shortened to the first 20 characters. The `DOMAIN\` or `MACHINE\` prefix is preserved.
+- If distinct inputs resolve to the same account name, the script stops before writing the policy. Use the exact Windows logon name to resolve a collision.
 
 ## Basic usage
 

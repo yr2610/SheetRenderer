@@ -91,6 +91,7 @@ $resolvedInputPath = (Resolve-Path $InputPath).Path
 $lines = Get-Content $resolvedInputPath -Encoding UTF8
 
 $outputLines = New-Object System.Collections.Generic.List[string]
+$originalNamesByAccount = @{}
 foreach ($rawLine in $lines) {
     $line = if ($null -eq $rawLine) { "" } else { $rawLine.Trim() }
     if (-not $line -or $line.StartsWith("#")) {
@@ -104,6 +105,17 @@ foreach ($rawLine in $lines) {
     if (-not $userName) {
         continue
     }
+
+    $originalUserName = $userName
+    $accountStart = $userName.LastIndexOf('\') + 1
+    if ($userName.Length - $accountStart -gt 20) {
+        $userName = $userName.Substring(0, $accountStart + 20)
+    }
+
+    if ($originalNamesByAccount.ContainsKey($userName) -and $originalNamesByAccount[$userName] -ine $originalUserName) {
+        throw "Account names '$($originalNamesByAccount[$userName])' and '$originalUserName' both resolve to '$userName'. Use the exact Windows logon name in the allow list."
+    }
+    $originalNamesByAccount[$userName] = $originalUserName
 
     $outputLines.Add((New-PolicyLine -UserName $userName -ExpireDateText $expireDateText))
 }
