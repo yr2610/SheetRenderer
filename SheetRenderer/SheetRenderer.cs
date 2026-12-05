@@ -10276,7 +10276,11 @@ public class RibbonController : ExcelRibbon
             var result = JsHost.Call(requireSourceIds ? "parseForSync" : "parse", txtFilePath);
             if (requireSourceIds && result is string missingIdMessage)
             {
-                throw new MissingSourceIdException(missingIdMessage);
+                string entryPath = currentPullSession?.EntryGitLabRelativePath ?? txtFilePath;
+                throw new MissingSourceIdException(
+                    $"取得元のエントリーファイル: {entryPath}\n" +
+                    "以下のファイルはエントリーファイルのフォルダを基準に表示しています。\n\n" +
+                    missingIdMessage);
             }
             if (IsQuitResult(result))
             {
