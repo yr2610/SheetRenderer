@@ -242,26 +242,26 @@
     </ItemGroup>
     <Copy SourceFiles="@(SheetRendererDistX86Files)" DestinationFiles="@(SheetRendererDistX86Files->'$(SheetRendererDistDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="false" />
     <Copy SourceFiles="@(SheetRendererDistX86Files)" DestinationFiles="@(SheetRendererDistX86Files->'$(SheetSyncDistDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="false" />
-    <Copy SourceFiles="@(SheetRendererDistFiles)" DestinationFiles="@(SheetRendererDistFiles->'$(SheetRendererDistDir)x64\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="false" />
-    <Copy SourceFiles="@(SheetRendererDistFiles)" DestinationFiles="@(SheetRendererDistFiles->'$(SheetSyncDistDir)x64\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="false" />
+    <Copy SourceFiles="$(OutDir)ClearScriptV8.win-x64.dll" DestinationFiles="$(SheetRendererDistDir)ClearScriptV8.win-x64.dll" />
+    <Copy SourceFiles="$(OutDir)ClearScriptV8.win-x64.dll" DestinationFiles="$(SheetSyncDistDir)ClearScriptV8.win-x64.dll" />
     <Copy SourceFiles="@(SheetRendererDistFiles)" DestinationFiles="@(SheetRendererDistFiles->'$(SheetRendererZipStagePayloadDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="false" />
     <Copy SourceFiles="@(SheetRendererDistFiles)" DestinationFiles="@(SheetRendererDistFiles->'$(SheetSyncZipStagePayloadDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="false" />
     <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn-packed.xll" DestinationFiles="$(SheetRendererDistDir)SheetRenderer-AddIn.xll" />
     <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn-packed.xll.config" DestinationFiles="$(SheetRendererDistDir)SheetRenderer-AddIn.xll.config" />
     <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn-packed.xll" DestinationFiles="$(SheetSyncDistDir)SheetSync-AddIn.xll" />
     <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn-packed.xll.config" DestinationFiles="$(SheetSyncDistDir)SheetSync-AddIn.xll.config" />
-    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll" DestinationFiles="$(SheetRendererDistDir)x64\SheetRenderer-AddIn.xll" />
-    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll.config" DestinationFiles="$(SheetRendererDistDir)x64\SheetRenderer-AddIn.xll.config" />
-    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll" DestinationFiles="$(SheetSyncDistDir)x64\SheetSync-AddIn.xll" />
-    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll.config" DestinationFiles="$(SheetSyncDistDir)x64\SheetSync-AddIn.xll.config" />
+    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll" DestinationFiles="$(SheetRendererDistDir)SheetRenderer-AddIn64.xll" />
+    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll.config" DestinationFiles="$(SheetRendererDistDir)SheetRenderer-AddIn64.xll.config" />
+    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll" DestinationFiles="$(SheetSyncDistDir)SheetSync-AddIn64.xll" />
+    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll.config" DestinationFiles="$(SheetSyncDistDir)SheetSync-AddIn64.xll.config" />
     <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn-packed.xll" DestinationFiles="$(SheetRendererZipStagePayloadDir)SheetRenderer-AddIn.xll" />
     <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn-packed.xll.config" DestinationFiles="$(SheetRendererZipStagePayloadDir)SheetRenderer-AddIn.xll.config" />
     <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn-packed.xll" DestinationFiles="$(SheetSyncZipStagePayloadDir)SheetSync-AddIn.xll" />
     <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn-packed.xll.config" DestinationFiles="$(SheetSyncZipStagePayloadDir)SheetSync-AddIn.xll.config" />
-    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll" DestinationFiles="$(SheetRendererZipStagePayloadDir)x64\SheetRenderer-AddIn.xll" />
-    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll.config" DestinationFiles="$(SheetRendererZipStagePayloadDir)x64\SheetRenderer-AddIn.xll.config" />
-    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll" DestinationFiles="$(SheetSyncZipStagePayloadDir)x64\SheetSync-AddIn.xll" />
-    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll.config" DestinationFiles="$(SheetSyncZipStagePayloadDir)x64\SheetSync-AddIn.xll.config" />
+    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll" DestinationFiles="$(SheetRendererZipStagePayloadDir)SheetRenderer-AddIn64.xll" />
+    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll.config" DestinationFiles="$(SheetRendererZipStagePayloadDir)SheetRenderer-AddIn64.xll.config" />
+    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll" DestinationFiles="$(SheetSyncZipStagePayloadDir)SheetSync-AddIn64.xll" />
+    <Copy SourceFiles="$(OutDir)SheetRenderer-AddIn64-packed.xll.config" DestinationFiles="$(SheetSyncZipStagePayloadDir)SheetSync-AddIn64.xll.config" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\addon-profile.json" DestinationFiles="$(SheetRendererDistDir)addon-profile.json" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\addon-profile.json" DestinationFiles="$(SheetRendererZipStagePayloadDir)addon-profile.json" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\DistributionProfiles\SheetSync.addon-profile.json" DestinationFiles="$(SheetSyncDistDir)addon-profile.json" />
